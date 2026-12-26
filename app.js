@@ -3,6 +3,8 @@
 
   const STORAGE_KEY = "almer_expense_tracker_settings_v1";
   const DEFAULT_RATE = 0.0022;
+  const LIVE_RATE_URL = "https://open.er-api.com/v6/latest/IDR";
+  const LIVE_RATE_CACHE_MS = 6 * 60 * 60 * 1000;
 
   const CATEGORY_ICONS = {
     Food: "🍜",
@@ -50,33 +52,91 @@
     scriptUrlInput: document.getElementById("scriptUrlInput"),
     pinInput: document.getElementById("pinInput"),
     rateInput: document.getElementById("rateInput"),
+    useLiveRateInput: document.getElementById("useLiveRateInput"),
     toastContainer: document.getElementById("toastContainer"),
   };
 
   function loadSettings() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { url: "", pin: "", idrToThbRate: DEFAULT_RATE };
+      if (!raw) {
+        return {
+          url: "",
+          pin: "",
+          idrToThbRate: DEFAULT_RATE,
+          useLiveRate: true,
+          liveRate: null,
+          liveRateUpdatedAt: 0,
+        };
+      }
       const parsed = JSON.parse(raw);
       const rate = Number(parsed.idrToThbRate);
+      const liveRate = Number(parsed.liveRate);
       return {
         url: typeof parsed.url === "string" ? parsed.url.trim() : "",
         pin: typeof parsed.pin === "string" ? parsed.pin.trim() : "",
         idrToThbRate: Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_RATE,
+        useLiveRate: parsed.useLiveRate !== false,
+        liveRate: Number.isFinite(liveRate) && liveRate > 0 ? liveRate : null,
+        liveRateUpdatedAt: Number(parsed.liveRateUpdatedAt) || 0,
       };
     } catch {
-      return { url: "", pin: "", idrToThbRate: DEFAULT_RATE };
+      return {
+        url: "",
+        pin: "",
+        idrToThbRate: DEFAULT_RATE,
+        useLiveRate: true,
+        liveRate: null,
+        liveRateUpdatedAt: 0,
+      };
     }
   }
 
   function saveSettings(next) {
     state.settings = {
-      url: next.url.trim(),
-      pin: next.pin.trim(),
-      idrToThbRate: Number.isFinite(next.idrToThbRate) && next.idrToThbRate > 0 ? next.idrToThbRate : DEFAULT_RATE,
+      url: (next.url ?? state.settings.url).trim(),
+      pin: (next.pin ?? state.settings.pin).trim(),
+      idrToThbRate:
+        Number.isFinite(next.idrToThbRate) && next.idrToThbRate > 0
+          ? next.idrToThbRate
+          : state.settings.idrToThbRate || DEFAULT_RATE,
+      useLiveRate: next.useLiveRate !== undefined ? Boolean(next.useLiveRate) : state.settings.useLiveRate,
+      liveRate: next.liveRate !== undefined ? next.liveRate : state.settings.liveRate,
+      liveRateUpdatedAt:
+        next.liveRateUpdatedAt !== undefined ? next.liveRateUpdatedAt : state.settings.liveRateUpdatedAt,
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.settings));
     updateRateUI();
+  }
+
+  function getActiveRate() {
+    if (state.settings.useLiveRate && state.settings.liveRate > 0) {
+      return state.settings.liveRate;
+    }
+    return state.settings.idrToThbRate || DEFAULT_RATE;
+  }
+
+  async function fetchLiveRate({ force = false } = {}) {
+    if (!state.settings.useLiveRate) return;
+    const isFresh =
+      state.settings.liveRate > 0 &&
+      Date.now() - state.settings.liveRateUpdatedAt < LIVE_RATE_CACHE_MS;
+    if (isFresh && !force) return;
+
+    try {
+      const res = await fetch(LIVE_RATE_URL);
+      if (!res.ok) return;
+      const data = await res.json();
+      const thbRate = Number(data?.rates?.THB);
+      if (Number.isFinite(thbRate) && thbRate > 0) {
+        saveSettings({
+          liveRate: Number(thbRate.toFixed(6)),
+          liveRateUpdatedAt: Date.now(),
+        });
+      }
+    } catch {
+      // Offline or blocked: silently fall back to cached or default rate
+    }
   }
 
   function isConfigured() {
@@ -140,18 +200,20 @@
   }
 
   function updateRateUI() {
-    const rate = state.settings.idrToThbRate || DEFAULT_RATE;
-    els.rateBadge.textContent = `1 IDR = ${rate} THB`;
+    const rate = getActiveRate();
+    const suffix = state.settings.useLiveRate && state.settings.liveRate > 0 ? " · Live" : "";
+    els.rateBadge.textContent = `1 IDR = ${rate} THB${suffix}`;
     updateConversionHint();
   }
 
   function updateConversionHint() {
     const amount = Number(els.amountInput.value);
-    const rate = state.settings.idrToThbRate || DEFAULT_RATE;
+    const rate = getActiveRate();
+    const tag = state.settings.useLiveRate && state.settings.liveRate > 0 ? "live " : "";
 
     if (state.currency === "IDR") {
       if (amount > 0) {
-        els.conversionHint.textContent = `≈ ${formatTHB(amount * rate)} (at ${rate} THB/IDR)`;
+        els.conversionHint.textContent = `≈ ${formatTHB(amount * rate)} (${tag}${rate} THB/IDR)`;
       } else {
         els.conversionHint.textContent = `Auto-converts to THB at 1 IDR = ${rate} THB`;
       }
@@ -187,7 +249,9 @@
   function openSettings() {
     els.scriptUrlInput.value = state.settings.url;
     els.pinInput.value = state.settings.pin;
-    els.rateInput.value = String(state.settings.idrToThbRate || DEFAULT_RATE);
+    els.useLiveRateInput.checked = state.settings.useLiveRate;
+    els.rateInput.value = String(getActiveRate());
+    els.rateInput.disabled = state.settings.useLiveRate;
     els.settingsDialog.showModal();
   }
 
@@ -429,10 +493,20 @@
 
   els.amountInput.addEventListener("input", updateConversionHint);
   els.expenseForm.addEventListener("submit", handleSaveExpense);
-  els.refreshBtn.addEventListener("click", () => refreshDashboard());
+  els.refreshBtn.addEventListener("click", () => {
+    fetchLiveRate({ force: true });
+    refreshDashboard();
+  });
   els.settingsBtn.addEventListener("click", openSettings);
   els.statusBannerBtn.addEventListener("click", openSettings);
   els.closeSettingsBtn.addEventListener("click", () => els.settingsDialog.close());
+
+  els.useLiveRateInput.addEventListener("change", () => {
+    els.rateInput.disabled = els.useLiveRateInput.checked;
+    if (els.useLiveRateInput.checked && state.settings.liveRate > 0) {
+      els.rateInput.value = String(state.settings.liveRate);
+    }
+  });
 
   els.settingsDialog.addEventListener("click", (event) => {
     if (event.target === els.settingsDialog) {
@@ -442,10 +516,19 @@
 
   els.clearSettingsBtn.addEventListener("click", () => {
     localStorage.removeItem(STORAGE_KEY);
-    state.settings = { url: "", pin: "", idrToThbRate: DEFAULT_RATE };
+    state.settings = {
+      url: "",
+      pin: "",
+      idrToThbRate: DEFAULT_RATE,
+      useLiveRate: true,
+      liveRate: null,
+      liveRateUpdatedAt: 0,
+    };
     els.scriptUrlInput.value = "";
     els.pinInput.value = "";
+    els.useLiveRateInput.checked = true;
     els.rateInput.value = String(DEFAULT_RATE);
+    els.rateInput.disabled = true;
     updateRateUI();
     showToast("Settings cleared", "info");
   });
@@ -454,6 +537,7 @@
     event.preventDefault();
     const url = els.scriptUrlInput.value.trim();
     const pin = els.pinInput.value.trim();
+    const useLiveRate = els.useLiveRateInput.checked;
     const rate = Number(els.rateInput.value);
 
     if (pin && !/^\d{4}$/.test(pin)) {
@@ -465,11 +549,15 @@
     saveSettings({
       url,
       pin,
+      useLiveRate,
       idrToThbRate: Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_RATE,
     });
 
     els.settingsDialog.close();
     showToast("Settings saved", "success");
+    if (useLiveRate) {
+      fetchLiveRate({ force: true });
+    }
     refreshDashboard({ silentIfUnconfigured: true });
   });
 
@@ -482,6 +570,7 @@
     });
     els.dateInput.value = getTodayISO();
     updateRateUI();
+    fetchLiveRate();
     refreshDashboard({ silentIfUnconfigured: true });
   }
 
