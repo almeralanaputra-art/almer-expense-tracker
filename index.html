@@ -191,6 +191,61 @@
             </li>
           </ul>
         </section>
+
+        <!-- Analytics Card -->
+        <section class="card analytics-card" aria-labelledby="analyticsHeading">
+          <div class="card-top-row">
+            <h2 id="analyticsHeading" class="section-label">Analytics</h2>
+            <div class="period-toggle" role="tablist" aria-label="Analytics period">
+              <button
+                type="button"
+                class="period-pill is-active"
+                data-period="daily"
+                role="tab"
+                aria-selected="true"
+              >
+                Daily
+              </button>
+              <button
+                type="button"
+                class="period-pill"
+                data-period="weekly"
+                role="tab"
+                aria-selected="false"
+              >
+                Weekly
+              </button>
+              <button
+                type="button"
+                class="period-pill"
+                data-period="monthly"
+                role="tab"
+                aria-selected="false"
+              >
+                Monthly
+              </button>
+            </div>
+          </div>
+
+          <div class="analytics-summary">
+            <div>
+              <div class="analytics-summary-label" id="analyticsPeriodLabel">Last 7 days</div>
+              <div class="analytics-summary-value" id="analyticsPeriodTotal">฿0.00</div>
+            </div>
+            <div class="analytics-summary-meta" id="analyticsPeriodMeta">Avg ฿0/day · 0 txns</div>
+          </div>
+
+          <div class="bar-chart" id="analyticsBarChart" role="img" aria-label="Expense bar chart"></div>
+
+          <div class="breakdown-section">
+            <h3 class="recent-title" id="breakdownTitle">Category Breakdown (Today)</h3>
+            <ul class="breakdown-list" id="categoryBreakdown">
+              <li class="empty-state empty-state-compact">
+                <p>No spending data for this period yet.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
       </main>
     </div>
 

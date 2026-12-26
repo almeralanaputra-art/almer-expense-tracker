@@ -18,6 +18,8 @@
   const state = {
     currency: "THB",
     category: "Food",
+    period: "daily",
+    entries: [],
     settings: loadSettings(),
     isSaving: false,
     isRefreshing: false,
@@ -45,6 +47,13 @@
     statusBannerBtn: document.getElementById("statusBannerBtn"),
     expenseList: document.getElementById("expenseList"),
     recentCount: document.getElementById("recentCount"),
+    periodPills: Array.from(document.querySelectorAll(".period-pill")),
+    analyticsPeriodLabel: document.getElementById("analyticsPeriodLabel"),
+    analyticsPeriodTotal: document.getElementById("analyticsPeriodTotal"),
+    analyticsPeriodMeta: document.getElementById("analyticsPeriodMeta"),
+    analyticsBarChart: document.getElementById("analyticsBarChart"),
+    breakdownTitle: document.getElementById("breakdownTitle"),
+    categoryBreakdown: document.getElementById("categoryBreakdown"),
     settingsDialog: document.getElementById("settingsDialog"),
     settingsForm: document.getElementById("settingsForm"),
     closeSettingsBtn: document.getElementById("closeSettingsBtn"),
@@ -294,7 +303,9 @@
     const rawList = Array.isArray(data)
       ? data
       : data?.recent || data?.entries || data?.expenses || data?.items || data?.rows || [];
-    const entries = rawList.map(normalizeEntry).slice(0, 15);
+    const allEntries = rawList.map(normalizeEntry);
+    state.entries = allEntries;
+    const entries = allEntries.slice(0, 15);
 
     // Monthly total from server or fallback sum of current month entries
     let total = Number(
@@ -303,7 +314,7 @@
 
     if (!Number.isFinite(total)) {
       const currentMonth = getTodayISO().slice(0, 7);
-      total = entries
+      total = allEntries
         .filter((e) => !e.date || String(e.date).startsWith(currentMonth))
         .reduce((sum, e) => sum + e.thbAmount, 0);
     }
@@ -319,6 +330,7 @@
       p.textContent = "No expenses yet. Log your first one above!";
       li.appendChild(p);
       els.expenseList.appendChild(li);
+      renderAnalytics();
       return;
     }
 
@@ -367,6 +379,240 @@
       li.appendChild(left);
       li.appendChild(amounts);
       els.expenseList.appendChild(li);
+    });
+
+    renderAnalytics();
+  }
+
+  function toISODate(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function formatCompactTHB(value) {
+    const num = Number(value) || 0;
+    if (num >= 1000) {
+      return `฿${(num / 1000).toFixed(num >= 10000 ? 0 : 1)}k`;
+    }
+    return `฿${Math.round(num)}`;
+  }
+
+  function parseEntryDate(rawDate) {
+    if (!rawDate) return null;
+    const str = String(rawDate).slice(0, 10);
+    const parts = str.split("-");
+    if (parts.length !== 3) return null;
+    const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+
+  function setPeriod(nextPeriod) {
+    state.period = nextPeriod;
+    els.periodPills.forEach((pill) => {
+      const active = pill.dataset.period === nextPeriod;
+      pill.classList.toggle("is-active", active);
+      pill.setAttribute("aria-selected", String(active));
+    });
+    renderAnalytics();
+  }
+
+  function renderAnalytics() {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const period = state.period;
+
+    let buckets = [];
+    let breakdownEntries = [];
+    let label = "";
+    let avgUnit = "";
+    let breakdownHeading = "";
+
+    const validEntries = state.entries
+      .map((e) => ({ ...e, _date: parseEntryDate(e.date) }))
+      .filter((e) => e._date !== null);
+
+    if (period === "daily") {
+      label = "Last 7 days";
+      avgUnit = "day";
+      breakdownHeading = "Category Breakdown (Last 7 days)";
+      const bucketMap = new Map();
+      for (let i = 6; i >= 0; i -= 1) {
+        const d = new Date(todayStart);
+        d.setDate(d.getDate() - i);
+        const key = toISODate(d);
+        const bucket = {
+          key,
+          label: d.toLocaleDateString("en-US", { weekday: "short" }),
+          total: 0,
+          isCurrent: i === 0,
+        };
+        buckets.push(bucket);
+        bucketMap.set(key, bucket);
+      }
+      validEntries.forEach((e) => {
+        const key = toISODate(e._date);
+        const bucket = bucketMap.get(key);
+        if (bucket) {
+          bucket.total += e.thbAmount;
+          breakdownEntries.push(e);
+        }
+      });
+    } else if (period === "weekly") {
+      label = "Last 4 weeks";
+      avgUnit = "wk";
+      breakdownHeading = "Category Breakdown (Last 4 weeks)";
+      const currentDay = todayStart.getDay();
+      const weekStartOffset = currentDay === 0 ? 6 : currentDay - 1;
+      const thisWeekStart = new Date(todayStart);
+      thisWeekStart.setDate(thisWeekStart.getDate() - weekStartOffset);
+
+      for (let w = 3; w >= 0; w -= 1) {
+        const start = new Date(thisWeekStart);
+        start.setDate(start.getDate() - w * 7);
+        const end = new Date(start);
+        end.setDate(end.getDate() + 6);
+        const shortLabel = w === 0
+          ? "This wk"
+          : start.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        buckets.push({
+          start,
+          end,
+          label: shortLabel,
+          total: 0,
+          isCurrent: w === 0,
+        });
+      }
+
+      validEntries.forEach((e) => {
+        for (const b of buckets) {
+          if (e._date >= b.start && e._date <= b.end) {
+            b.total += e.thbAmount;
+            breakdownEntries.push(e);
+            break;
+          }
+        }
+      });
+    } else {
+      label = "Last 6 months";
+      avgUnit = "mo";
+      breakdownHeading = "Category Breakdown (Last 6 months)";
+      const bucketMap = new Map();
+      for (let m = 5; m >= 0; m -= 1) {
+        const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const bucket = {
+          key,
+          label: d.toLocaleDateString("en-US", { month: "short" }),
+          total: 0,
+          isCurrent: m === 0,
+        };
+        buckets.push(bucket);
+        bucketMap.set(key, bucket);
+      }
+
+      validEntries.forEach((e) => {
+        const key = toISODate(e._date).slice(0, 7);
+        const bucket = bucketMap.get(key);
+        if (bucket) {
+          bucket.total += e.thbAmount;
+          breakdownEntries.push(e);
+        }
+      });
+    }
+
+    const totalSum = buckets.reduce((sum, b) => sum + b.total, 0);
+    const avg = buckets.length ? totalSum / buckets.length : 0;
+    const maxVal = Math.max(...buckets.map((b) => b.total), 0);
+
+    els.analyticsPeriodLabel.textContent = label;
+    els.analyticsPeriodTotal.textContent = formatTHB(totalSum);
+    els.analyticsPeriodMeta.textContent = `Avg ${formatCompactTHB(avg)}/${avgUnit} · ${breakdownEntries.length} txns`;
+    els.breakdownTitle.textContent = breakdownHeading;
+
+    // Render bar chart
+    els.analyticsBarChart.innerHTML = "";
+    buckets.forEach((b) => {
+      const col = document.createElement("div");
+      col.className = "bar-col";
+      if (b.isCurrent) col.classList.add("is-current");
+      if (b.total <= 0) col.classList.add("is-zero");
+      col.title = `${b.label}: ${formatTHB(b.total)}`;
+
+      const val = document.createElement("span");
+      val.className = "bar-val";
+      val.textContent = b.total > 0 ? formatCompactTHB(b.total) : "";
+
+      const track = document.createElement("div");
+      track.className = "bar-track";
+
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      const pct = maxVal > 0 ? Math.max((b.total / maxVal) * 100, b.total > 0 ? 8 : 3) : 3;
+      fill.style.height = `${pct}%`;
+
+      const lbl = document.createElement("span");
+      lbl.className = "bar-label";
+      lbl.textContent = b.label;
+
+      track.appendChild(fill);
+      col.appendChild(val);
+      col.appendChild(track);
+      col.appendChild(lbl);
+      els.analyticsBarChart.appendChild(col);
+    });
+
+    // Render category breakdown
+    els.categoryBreakdown.innerHTML = "";
+    if (!breakdownEntries.length || totalSum <= 0) {
+      const li = document.createElement("li");
+      li.className = "empty-state empty-state-compact";
+      const p = document.createElement("p");
+      p.textContent = "No spending data for this period yet.";
+      li.appendChild(p);
+      els.categoryBreakdown.appendChild(li);
+      return;
+    }
+
+    const catTotals = new Map();
+    breakdownEntries.forEach((e) => {
+      catTotals.set(e.category, (catTotals.get(e.category) || 0) + e.thbAmount);
+    });
+
+    const sorted = Array.from(catTotals.entries()).sort((a, b) => b[1] - a[1]);
+    sorted.forEach(([category, amount]) => {
+      const pct = Math.round((amount / totalSum) * 100);
+      const li = document.createElement("li");
+      li.className = "breakdown-item";
+
+      const row = document.createElement("div");
+      row.className = "breakdown-row";
+
+      const name = document.createElement("span");
+      name.className = "breakdown-name";
+      name.textContent = `${CATEGORY_ICONS[category] || "📦"} ${category}`;
+
+      const amt = document.createElement("span");
+      amt.className = "breakdown-amount";
+      const strong = document.createElement("strong");
+      strong.textContent = formatTHB(amount);
+      amt.appendChild(strong);
+      amt.appendChild(document.createTextNode(` · ${pct}%`));
+
+      row.appendChild(name);
+      row.appendChild(amt);
+
+      const bar = document.createElement("div");
+      bar.className = "breakdown-bar";
+      const barFill = document.createElement("div");
+      barFill.className = "breakdown-bar-fill";
+      barFill.style.width = `${Math.max(pct, 2)}%`;
+      bar.appendChild(barFill);
+
+      li.appendChild(row);
+      li.appendChild(bar);
+      els.categoryBreakdown.appendChild(li);
     });
   }
 
@@ -570,6 +816,7 @@
     });
     els.dateInput.value = getTodayISO();
     updateRateUI();
+    renderAnalytics();
     fetchLiveRate();
     refreshDashboard({ silentIfUnconfigured: true });
   }
