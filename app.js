@@ -402,17 +402,31 @@
   function parseEntryDate(rawDate) {
     if (!rawDate) return null;
     const str = String(rawDate).trim();
+    if (!str) return null;
+
+    // 1. ISO timestamp with time (e.g. "2026-12-25T17:00:00.000Z")
     if (str.includes("T")) {
       const dt = new Date(str);
       if (!Number.isNaN(dt.getTime())) {
         return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
       }
     }
-    const datePart = str.slice(0, 10);
-    const parts = datePart.split("-");
-    if (parts.length !== 3) return null;
-    const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-    return Number.isNaN(dt.getTime()) ? null : dt;
+
+    // 2. Plain YYYY-MM-DD (e.g. "2026-12-26")
+    const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+      const dt = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+      return Number.isNaN(dt.getTime()) ? null : dt;
+    }
+
+    // 3. Human-readable strings (e.g. "Sat Dec 26 2026..." or "Sat Dec 26")
+    const hasYear = /\b\d{4}\b/.test(str);
+    const parsed = new Date(hasYear ? str : `${str} ${new Date().getFullYear()}`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+    }
+
+    return null;
   }
 
   function setPeriod(nextPeriod) {
