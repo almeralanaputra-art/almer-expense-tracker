@@ -401,8 +401,15 @@
 
   function parseEntryDate(rawDate) {
     if (!rawDate) return null;
-    const str = String(rawDate).slice(0, 10);
-    const parts = str.split("-");
+    const str = String(rawDate).trim();
+    if (str.includes("T")) {
+      const dt = new Date(str);
+      if (!Number.isNaN(dt.getTime())) {
+        return new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+      }
+    }
+    const datePart = str.slice(0, 10);
+    const parts = datePart.split("-");
     if (parts.length !== 3) return null;
     const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
     return Number.isNaN(dt.getTime()) ? null : dt;
