@@ -400,7 +400,17 @@
   }
 
   function parseEntryDate(rawDate) {
-    if (!rawDate) return null;
+    if (rawDate === null || rawDate === undefined || rawDate === "") return null;
+
+    // 0. Numeric epoch timestamp (ms or seconds)
+    if (typeof rawDate === "number" && Number.isFinite(rawDate)) {
+      const ms = rawDate < 1e12 ? rawDate * 1000 : rawDate;
+      const dt = new Date(ms);
+      return Number.isNaN(dt.getTime())
+        ? null
+        : new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    }
+
     const str = String(rawDate).trim();
     if (!str) return null;
 
@@ -412,14 +422,27 @@
       }
     }
 
-    // 2. Plain YYYY-MM-DD (e.g. "2026-12-26")
-    const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    // 2. Plain YYYY-MM-DD or YYYY/MM/DD
+    const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
     if (isoMatch) {
       const dt = new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
       return Number.isNaN(dt.getTime()) ? null : dt;
     }
 
-    // 3. Human-readable strings (e.g. "Sat Dec 26 2026..." or "Sat Dec 26")
+    // 3. DD/MM/YYYY or D/M/YYYY (common in Thailand/Indonesia Sheets locales)
+    const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmyMatch) {
+      const a = Number(dmyMatch[1]);
+      const b = Number(dmyMatch[2]);
+      const year = Number(dmyMatch[3]);
+      // If first number > 12, it must be day (DD/MM/YYYY); default to DD/MM/YYYY
+      const day = b > 12 ? b : a;
+      const month = b > 12 ? a : b;
+      const dt = new Date(year, month - 1, day);
+      return Number.isNaN(dt.getTime()) ? null : dt;
+    }
+
+    // 4. Human-readable strings (e.g. "Tue Dec 29 2026..." or "Tue Dec 29")
     const hasYear = /\b\d{4}\b/.test(str);
     const parsed = new Date(hasYear ? str : `${str} ${new Date().getFullYear()}`);
     if (!Number.isNaN(parsed.getTime())) {
