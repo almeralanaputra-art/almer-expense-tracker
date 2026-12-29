@@ -442,7 +442,23 @@
       return Number.isNaN(dt.getTime()) ? null : dt;
     }
 
-    // 4. Human-readable strings (e.g. "Tue Dec 29 2026..." or "Tue Dec 29")
+    // 4. Human-readable strings with month name (e.g. "Tue Dec 29", "Tue Dec 29 2026 00:00:00 GMT+0700")
+    const MONTHS = {
+      jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+      jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+    };
+    const monthMatch = str.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:,?\s+(\d{4}))?/i);
+    if (monthMatch) {
+      const monthIdx = MONTHS[monthMatch[1].toLowerCase()];
+      const day = Number(monthMatch[2]);
+      const year = monthMatch[3] ? Number(monthMatch[3]) : new Date().getFullYear();
+      const dt = new Date(year, monthIdx, day);
+      if (!Number.isNaN(dt.getTime())) {
+        return dt;
+      }
+    }
+
+    // 5. Generic fallback
     const hasYear = /\b\d{4}\b/.test(str);
     const parsed = new Date(hasYear ? str : `${str} ${new Date().getFullYear()}`);
     if (!Number.isNaN(parsed.getTime())) {
