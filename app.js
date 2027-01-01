@@ -447,22 +447,39 @@
       jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
       jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
     };
+    const explicitYearMatch = str.match(/\b(\d{4})\b/);
     const monthMatch = str.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:,?\s+(\d{4}))?/i);
     if (monthMatch) {
       const monthIdx = MONTHS[monthMatch[1].toLowerCase()];
       const day = Number(monthMatch[2]);
-      const year = monthMatch[3] ? Number(monthMatch[3]) : new Date().getFullYear();
-      const dt = new Date(year, monthIdx, day);
+      const explicitYear = monthMatch[3] || (explicitYearMatch ? explicitYearMatch[1] : null);
+      const now = new Date();
+      let year = explicitYear ? Number(explicitYear) : now.getFullYear();
+      let dt = new Date(year, monthIdx, day);
+      if (!explicitYear && !Number.isNaN(dt.getTime())) {
+        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        if (dt > tomorrow) {
+          dt = new Date(year - 1, monthIdx, day);
+        }
+      }
       if (!Number.isNaN(dt.getTime())) {
         return dt;
       }
     }
 
     // 5. Generic fallback
-    const hasYear = /\b\d{4}\b/.test(str);
-    const parsed = new Date(hasYear ? str : `${str} ${new Date().getFullYear()}`);
+    const hasYear = Boolean(explicitYearMatch);
+    const now = new Date();
+    const parsed = new Date(hasYear ? str : `${str} ${now.getFullYear()}`);
     if (!Number.isNaN(parsed.getTime())) {
-      return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      let dt = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      if (!hasYear) {
+        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        if (dt > tomorrow) {
+          dt = new Date(dt.getFullYear() - 1, dt.getMonth(), dt.getDate());
+        }
+      }
+      return dt;
     }
 
     return null;
